@@ -162,6 +162,20 @@ if(WITH_CYCLES_OSL)
   target_include_directories(${PROJECT_NAME} PRIVATE ${OSL_INCLUDE_DIR})
 endif()
 
+# cyclesphi rafi (ANARI_CYCLES_USE_RAFI): multiGpu = "rafi". The library stays loaded until the
+# process exits (-z nodelete), because it finalizes MPI from an atexit() handler.
+if(WITH_CYCLES_RAFI)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE WITH_CYCLES_RAFI)
+  target_link_libraries(${PROJECT_NAME} PRIVATE cycles_rafi_comm cycles_integrator)
+  if(UNIX AND NOT APPLE)
+    target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-z,nodelete")
+    # cuew defines the CUDA driver API (cuDeviceGetCount, ...) as function-pointer variables.
+    # A CUDA-aware MPI (libopen-pal) or OIDN calls the real driver functions by the same names,
+    # so these variables must never be exported, or those calls jump into data and crash.
+    target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--exclude-libs,libextern_cuew.a")
+  endif()
+endif()
+
 target_link_libraries(${PROJECT_NAME}
 PRIVATE
   anari::helium
@@ -314,4 +328,4 @@ if(APPLE AND WITH_CYCLES_DEVICE_METAL)
     DESTINATION ${ANARI_CYCLES_PLUGIN_INSTALL_DIR}/cycles/source
     FILES_MATCHING PATTERN "*.h" PATTERN "*.metal"
   )
-endif()
+endif()

@@ -208,7 +208,18 @@ definitions live in `device/json/cycles_ext_*.json`.
   (auto/cpu/cuda/optix/hip/metal/oneapi) and `computeDeviceIndex` to pick
   the Cycles compute backend, plus read-only properties listing available
   backends and reporting the one in use. ANARI has no standard way to
-  select a backend within a device implementation.
+  select a backend within a device implementation. `multiGpu` = `unified`
+  (or the environment variable `CYCLES_ANARI_MULTI_GPU=unified`) renders on
+  all GPUs of the `cuda`/`optix` backend: the scene memory is not
+  replicated but distributed across the GPUs with CUDA unified (managed)
+  memory, in chunks placed round-robin on the GPUs
+  (`CYCLES_ANARI_UM_CHUNK_MB`, default 2) and read over NVLink/P2P, the
+  "basic" distribution of Jaroš et al., *GPU Accelerated Path Tracing of
+  Massive Scenes*, ACM TOG 40(2), 2021. Each GPU renders part of the
+  image; the OptiX acceleration structures stay per GPU. `bvhType` =
+  `static` (or `CYCLES_ANARI_BVH_TYPE=static`) builds static BVHs, which
+  OptiX compacts: much less GPU memory, but no refit on geometry updates
+  (default `dynamic`).
 
 ## Development
 

@@ -5,6 +5,7 @@
 // anari
 #include "anari/anari_cpp.hpp"
 // cycles
+#include "integrator/rafi_exchange.h"
 #include "scene/background.h"
 #include "scene/film.h"
 #include "scene/integrator.h"
@@ -22,6 +23,8 @@
 // std
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #ifdef __APPLE__
 #include "util/profiling.h"
@@ -589,6 +592,97 @@ ccl::DeviceInfo CyclesDevice::selectComputeDevice()
       m_appliedComputeDevice = b.first;
   }
 
+  // CYCLES_MULTI_GPU: 'multiGpu' = 'unified' (or CYCLES_ANARI_MULTI_GPU=unified
+  // while the parameter is left at 'none') renders on all GPUs of the selected
+  // CUDA/OptiX backend with one Cycles multi device. Its scene memory is not
+  // replicated: every buffer is one CUDA managed allocation whose chunks are
+  // placed round-robin on the GPUs and read by the others over NVLink/P2P
+  // (see CUDADevice::alloc_device_managed_memory()). Each GPU renders its own
+  // part of the image. 'computeDeviceIndex' is ignored in this mode.
+  //
+  // cyclesphi rafi: 'multiGpu' = 'rafi' (or CYCLES_ANARI_MULTI_GPU=rafi while
+  // the parameter is left at 'none') renders data-parallel with one MPI rank
+  // per GPU: every rank (an application started with mpirun) builds the same
+  // scene, keeps the acceleration structures of only its part, renders its
+  // share of the image rows and forwards rays through the rafi library to the
+  // ranks whose part they can hit; rank 0 ends up with the full image (see
+  // docs/RAFI_MULTI_GPU.md). 'computeDeviceIndex' is ignored in this mode.
+  auto multiGpu = getParamString("multiGpu", "none");
+  if (const char *env = getenv("CYCLES_ANARI_MULTI_GPU");
+      env && env[0] != '\0' && multiGpu == "none") {
+    multiGpu = env;
+  }
+  std::transform(multiGpu.begin(),
+      multiGpu.end(),
+      multiGpu.begin(),
+      [](unsigned char c) { return char(std::tolower(c)); });
+
+  if (multiGpu == "unified") {
+    if (selectedType != ccl::DEVICE_CUDA && selectedType != ccl::DEVICE_OPTIX) {
+      reportMessage(ANARI_SEVERITY_WARNING,
+          "'multiGpu' = 'unified' needs the 'cuda' or 'optix' backend, not '%s'"
+          " -- rendering on one device",
+          m_appliedComputeDevice.c_str());
+    } else if (candidates.size() < 2) {
+      reportMessage(ANARI_SEVERITY_WARNING,
+          "'multiGpu' = 'unified': only one '%s' device available"
+          " -- rendering on one device",
+          m_appliedComputeDevice.c_str());
+    } else {
+      ccl::vector<ccl::DeviceInfo> subdevices(
+          candidates.begin(), candidates.end());
+      for (ccl::DeviceInfo &info : subdevices)
+        info.use_unified_memory = true;
+      ccl::DeviceInfo multi =
+          ccl::Device::get_multi_device(subdevices, 0, true);
+      multi.use_unified_memory = true;
+      reportMessage(ANARI_SEVERITY_INFO,
+          "rendering on %zu '%s' devices, scene memory distributed across them"
+          " with CUDA unified memory",
+          candidates.size(),
+          m_appliedComputeDevice.c_str());
+      return multi;
+    }
+  } else if (multiGpu == "rafi") {
+#ifdef WITH_CYCLES_RAFI
+    // One MPI rank per GPU (mpirun -n N ...): this rank renders on its GPU, holds its part
+    // of the acceleration structures and forwards rays through rafi to the other ranks
+    // (cyclesphi/src/integrator/rafi_exchange.h, docs/RAFI_MULTI_GPU.md).
+    if (selectedType != ccl::DEVICE_OPTIX) {
+      reportMessage(ANARI_SEVERITY_WARNING,
+          "'multiGpu' = 'rafi' needs the 'optix' backend, not '%s'"
+          " -- rendering on one device",
+          m_appliedComputeDevice.c_str());
+    } else if (ccl::rafi_mpi_initialize() == nullptr) {
+      reportMessage(ANARI_SEVERITY_WARNING,
+          "'multiGpu' = 'rafi': MPI could not be initialized"
+          " -- rendering on one device");
+    } else {
+      // All ranks stop the ray exchange together when the application exits (the
+      // library is linked with -z nodelete, so the handler stays valid).
+      static const bool finalize_registered =
+          (std::atexit([]() { ccl::rafi_mpi_finalize(); }), true);
+      (void)finalize_registered;
+      ccl::vector<ccl::DeviceInfo> devices(candidates.begin(), candidates.end());
+      ccl::DeviceInfo info = ccl::rafi_select_device(devices);
+      reportMessage(ANARI_SEVERITY_INFO,
+          "rendering data-parallel as MPI rank %d of %d with ray forwarding (rafi)",
+          info.rafi_rank,
+          info.rafi_size);
+      return info;
+    }
+#else
+    reportMessage(ANARI_SEVERITY_WARNING,
+        "'multiGpu' = 'rafi': built without rafi (ANARI_CYCLES_USE_RAFI)"
+        " -- rendering on one device");
+#endif
+  } else if (multiGpu != "none") {
+    reportMessage(ANARI_SEVERITY_WARNING,
+        "unknown 'multiGpu' value '%s' -- rendering on one device"
+        " (valid: none/unified/rafi)",
+        multiGpu.c_str());
+  }
+
   return candidates[index];
 }
 
@@ -612,7 +706,11 @@ void CyclesDevice::initDevice()
   state.session_params.samples = 1;
 
 #if defined(WITH_OPTIX) || defined(WITH_OPENIMAGEDENOISE)
-  if (selectedDevice.type == ccl::DEVICE_OPTIX) {
+  if (selectedDevice.type == ccl::DEVICE_OPTIX
+      && !selectedDevice.multi_devices.empty()) {
+    // rafi multi device: denoise on its first GPU.
+    state.session_params.denoise_device = selectedDevice.multi_devices.front();
+  } else if (selectedDevice.type == ccl::DEVICE_OPTIX) {
     state.session_params.denoise_device = selectedDevice;
   } else {
     state.session_params.denoise_device =
@@ -637,6 +735,26 @@ void CyclesDevice::initDevice()
     state.session_params.shadingsystem = ccl::SHADINGSYSTEM_OSL;
   }
 #endif
+
+  // CYCLES_DEVICE_SELECTION: 'bvhType' (or CYCLES_ANARI_BVH_TYPE while the
+  // parameter is left at 'dynamic') selects the Cycles BVH type. 'dynamic'
+  // (default) builds BVHs that can be refit on updates; 'static' builds them
+  // for fast tracing and, with OptiX, compacts them, which takes much less GPU
+  // memory but rebuilds instead of refitting when geometry changes.
+  auto bvhType = getParamString("bvhType", "dynamic");
+  if (const char *env = getenv("CYCLES_ANARI_BVH_TYPE");
+      env && env[0] != '\0' && bvhType == "dynamic") {
+    bvhType = env;
+  }
+  if (bvhType == "static") {
+    state.scene_params.bvh_type = ccl::BVH_TYPE_STATIC;
+    reportMessage(ANARI_SEVERITY_INFO, "using static (compacted) BVHs");
+  } else if (bvhType != "dynamic") {
+    reportMessage(ANARI_SEVERITY_WARNING,
+        "unrecognized 'bvhType' value '%s' -- using 'dynamic'"
+        " (valid: dynamic/static)",
+        bvhType.c_str());
+  }
 
   state.session =
       std::make_unique<ccl::Session>(state.session_params, state.scene_params);

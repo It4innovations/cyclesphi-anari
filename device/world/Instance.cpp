@@ -23,6 +23,7 @@ Instance *Instance::createInstance(
 Instance::Instance(CyclesGlobalState *s, std::string_view subtype)
     : Object(ANARI_INSTANCE, s),
       m_xfmArray(this),
+      m_randomArray(this),
       m_idArray(this),
       m_motionTransform(this),
       m_motionScale(this),
@@ -102,6 +103,17 @@ void Instance::commitParameters()
       getParam("objectRandom", ANARI_FLOAT32, &m_objectInfo.random);
   m_objectInfo.hasColor =
       getParam("color", ANARI_FLOAT32_VEC4, &m_objectInfo.color);
+  // ... or one random number per transform of a 'transform' array
+  m_randomArray = m_subtype == Subtype::TRANSFORM
+      ? getParamObject<Array1D>("objectRandom")
+      : nullptr;
+  if (m_randomArray && m_randomArray->elementType() != ANARI_FLOAT32) {
+    reportMessage(ANARI_SEVERITY_WARNING,
+        "'objectRandom' array ignored -- unsupported element type %s (must be"
+        " ANARI_FLOAT32)",
+        anari::toString(m_randomArray->elementType()));
+    m_randomArray = nullptr;
+  }
 
   m_motionTransform = nullptr;
   m_motionScale = nullptr;
@@ -193,12 +205,21 @@ bool Instance::addInstanceObjectsToCyclesScene(const helium::box1 &shutter)
       const uint32_t *ids =
           m_idArray ? m_idArray->beginAs<uint32_t>() : nullptr;
       const size_t numIds = m_idArray ? m_idArray->size() : 0;
+      const float *randoms =
+          m_randomArray ? m_randomArray->beginAs<float>() : nullptr;
+      const size_t numRandoms = m_randomArray ? m_randomArray->size() : 0;
+      Group::ObjectInfo objectInfo = m_objectInfo;
       for (auto *m = begin; m != end; ++m) {
         const size_t i = size_t(m - begin);
         // Per-transform id when provided, else the uniform 'id' fallback.
         const uint32_t id = (ids && i < numIds) ? ids[i] : m_id;
+        // Per-transform random number when provided
+        if (randoms && i < numRandoms) {
+          objectInfo.hasRandom = true;
+          objectInfo.random = randoms[i];
+        }
         deformationMotion |= m_group->addGroupToCurrentCyclesScene(
-            *m, shutter, nullptr, id, m_visibility, &m_objectInfo);
+            *m, shutter, nullptr, id, m_visibility, &objectInfo);
       }
     }
     return deformationMotion;

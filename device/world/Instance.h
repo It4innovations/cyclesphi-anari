@@ -66,6 +66,9 @@ struct Instance : public Object
   // Outputs of the Object Info shader node for the objects of this instance
   // ('objectRandom' and the uniform 'color').
   Group::ObjectInfo m_objectInfo;
+  // 'objectRandom' as an array of one random number per transform
+  // (KHR_INSTANCE_TRANSFORM_ARRAY), else null
+  helium::ChangeObserverPtr<Array1D> m_randomArray;
 
   enum class Subtype
   {

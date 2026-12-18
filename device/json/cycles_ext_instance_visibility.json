@@ -79,10 +79,11 @@
     {
      "name": "objectRandom",
      "types": [
-      "ANARI_FLOAT32"
+      "ANARI_FLOAT32",
+      "ANARI_ARRAY1D"
      ],
      "tags": [],
-     "description": "random number in [0, 1] of the instance, the 'Random' output of the Object Info shader node; unset: the Cycles default of 0. The uniform 'color' of the instance is the 'Color' and 'Alpha' output of that node"
+     "description": "random number in [0, 1] of the instance, the 'Random' output of the Object Info shader node; unset: the Cycles default of 0. On a 'transform' instance with an array of transforms (KHR_INSTANCE_TRANSFORM_ARRAY) it can be an array of ANARI_FLOAT32, one per transform. The uniform 'color' of the instance is the 'Color' and 'Alpha' output of that node"
     }
    ]
   },

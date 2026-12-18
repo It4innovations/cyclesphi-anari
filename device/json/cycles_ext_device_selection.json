@@ -38,6 +38,33 @@
      ],
      "minimum": 0,
      "description": "index into the enumerated devices of the selected backend (for multi-GPU hosts); an out-of-range index warns and uses device 0"
+    },
+    {
+     "name": "multiGpu",
+     "types": [
+      "ANARI_STRING"
+     ],
+     "tags": [],
+     "default": "none",
+     "values": [
+      "none",
+      "unified",
+      "rafi"
+     ],
+     "description": "'unified' renders on all GPUs of the selected 'cuda' or 'optix' backend: the scene memory is distributed across them with CUDA unified (managed) memory, in chunks placed round-robin on the GPUs (CYCLES_ANARI_UM_CHUNK_MB, default 2) and read over NVLink/P2P, and each GPU renders part of the image; 'computeDeviceIndex' is then ignored. 'rafi' renders data-parallel with one MPI rank per GPU (start the application with mpirun, OptiX only, built with ANARI_CYCLES_USE_RAFI): each rank builds the acceleration structures of a part of the scene and renders a share of the image rows, rays are forwarded between the ranks with the rafi library, every rank gets the full image (see docs/RAFI_MULTI_GPU.md). The CYCLES_ANARI_MULTI_GPU environment variable sets it while the parameter is 'none'"
+    },
+    {
+     "name": "bvhType",
+     "types": [
+      "ANARI_STRING"
+     ],
+     "tags": [],
+     "default": "dynamic",
+     "values": [
+      "dynamic",
+      "static"
+     ],
+     "description": "Cycles BVH type: 'dynamic' BVHs can be refit on updates; 'static' BVHs are built for fast tracing and, with OptiX, compacted (much less GPU memory, but rebuilt instead of refit when geometry changes). The CYCLES_ANARI_BVH_TYPE environment variable sets it while the parameter is 'dynamic'"
     }
    ]
   }

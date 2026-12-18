@@ -32,6 +32,11 @@ include(GNUInstallDirs)
 
 option(ANARI_CYCLES_USE_OPTIX "Use NVIDIA OptiX for GPU rendering" OFF)
 option(ANARI_CYCLES_USE_OIDN "Use OpenImageDenoise for CPU denoising" OFF)
+# Data-parallel rendering with one MPI rank per GPU and ray forwarding through the rafi
+# library (https://github.com/ingowald/rafi): multiGpu = "rafi" / CYCLES_ANARI_MULTI_GPU=rafi
+# and `cycles --rafi`. Needs OptiX, a CUDA-aware MPI and the CUDA language; see
+# docs/RAFI_MULTI_GPU.md (RAFI_SOURCE_DIR, MPI_C_COMPILER).
+option(ANARI_CYCLES_USE_RAFI "Data-parallel multi-GPU/multi-node rendering over MPI with rafi" OFF)
 
 ## Dependencies ##
 
@@ -209,6 +214,10 @@ endif()
 set(WITH_CYCLES_DEVICE_CUDA      ${ANARI_CYCLES_USE_OPTIX} CACHE BOOL "" FORCE)
 set(WITH_CYCLES_DEVICE_OPTIX     ${ANARI_CYCLES_USE_OPTIX} CACHE BOOL "" FORCE)
 set(WITH_CYCLES_OPENIMAGEDENOISE ${ANARI_CYCLES_USE_OIDN}  CACHE BOOL "" FORCE)
+if(ANARI_CYCLES_USE_RAFI AND NOT ANARI_CYCLES_USE_OPTIX)
+  message(FATAL_ERROR "ANARI_CYCLES_USE_RAFI needs ANARI_CYCLES_USE_OPTIX")
+endif()
+set(WITH_CYCLES_RAFI ${ANARI_CYCLES_USE_RAFI} CACHE BOOL "" FORCE)
 
 # GPU builds precompile the CUDA/OptiX kernels at build time so the installed
 # plugin has no runtime dependency on the Cycles kernel source tree, nvcc, or
